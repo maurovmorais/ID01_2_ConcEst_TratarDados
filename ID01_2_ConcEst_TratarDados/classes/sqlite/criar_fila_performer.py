@@ -78,77 +78,116 @@ forma_dinheiro AS (
     WHERE LOWER(TRIM("Forma de Pagamento Principal")) = 'true'
       AND UPPER(TRIM("Tipo")) = 'DINHEIRO'
     GROUP BY UPPER(TRIM("Origem"))
+),
+base AS (
+    SELECT
+        normalizado.adquirente,
+        normalizado."Nomenclatura SoftCase" AS nomenclatura,
+        normalizado.bandeira,
+        CASE
+            WHEN UPPER(TRIM(normalizado.adquirente)) IN ('VELOE', 'CONECTCAR', 'GREENPASS')
+                THEN 30
+            WHEN UPPER(TRIM(normalizado.adquirente)) = 'SEMPARAR'
+                THEN 31
+            WHEN UPPER(TRIM(normalizado.forma_pagto)) IN ('DEBITO', 'DÉBITO')
+                THEN 1
+            WHEN UPPER(TRIM(normalizado.forma_pagto)) = 'PIX'
+                THEN 0
+            WHEN UPPER(normalizado.forma_pagto) = 'DINHEIRO'
+                THEN dinheiro."Dias Comp. Dinheiro"
+            ELSE normalizado.Dia_Comp
+        END AS Dia_Comp,
+        CASE
+            WHEN normalizado.adquirente IN ('Greenpass', 'SemParar')
+                THEN ROUND(SUM(normalizado.valor_lancamento) * CAST(REPLACE(normalizado.taxa_adquirente, ',', '.') AS REAL) / 100, 2)
+            ELSE ROUND(SUM(normalizado.valor_taxa), 2)
+        END AS valor_taxa,
+        normalizado.taxa_adquirente,
+        normalizado.forma_pagto,
+        CASE
+            WHEN UPPER(TRIM(normalizado.forma_pagto)) = 'TAG'
+             AND normalizado.adquirente = 'SemParar'
+                THEN 'Sem Parar'
+            WHEN UPPER(TRIM(normalizado.forma_pagto)) = 'TAG'
+                THEN normalizado.adquirente
+            WHEN UPPER(TRIM(normalizado.forma_pagto)) = 'DINHEIRO'
+             AND (normalizado.bandeira IS NULL OR TRIM(normalizado.bandeira) = '')
+                THEN COALESCE(forma.forma_pagamento, forma_dinheiro.forma_pagamento)
+            ELSE forma.forma_pagamento
+        END AS forma_pagamento,
+        ROUND(SUM(normalizado.valor_lancamento), 2) AS total,
+        normalizado.data_processamento,
+        normalizado.data_processamento_iso || ' - ' ||
+        CASE CAST(strftime('%w', normalizado.data_processamento_iso) AS INTEGER)
+            WHEN 0 THEN 'DOMINGO'
+            WHEN 1 THEN 'SEGUNDA'
+            WHEN 2 THEN 'TERÇA'
+            WHEN 3 THEN 'QUARTA'
+            WHEN 4 THEN 'QUINTA'
+            WHEN 5 THEN 'SEXTA'
+            WHEN 6 THEN 'SABADO'
+        END AS data_ref
+    FROM normalizado
+    LEFT JOIN tbl_Dinheiro AS dinheiro
+        ON UPPER(dinheiro."Dia da Semana") = CASE CAST(strftime('%w', normalizado.data_processamento_iso) AS INTEGER)
+            WHEN 0 THEN 'DOMINGO'
+            WHEN 1 THEN 'SEGUNDA'
+            WHEN 2 THEN 'TERÇA'
+            WHEN 3 THEN 'QUARTA'
+            WHEN 4 THEN 'QUINTA'
+            WHEN 5 THEN 'SEXTA'
+            WHEN 6 THEN 'SABADO'
+        END
+    LEFT JOIN forma
+        ON forma.origem   = UPPER(normalizado.origem_extraida)
+       AND forma.bandeira = UPPER(COALESCE(NULLIF(TRIM(normalizado.bandeira), ''),
+                                           TRIM(normalizado.forma_pagto)))
+       AND forma.tipo     = UPPER(TRIM(normalizado.forma_pagto))
+    LEFT JOIN forma_dinheiro
+        ON forma_dinheiro.origem = UPPER(normalizado.origem_extraida)
+    WHERE normalizado.adquirente = :adquirente
+      AND normalizado.forma_pagto = :forma_pagto
+      AND normalizado."Nomenclatura SoftCase" IS NOT NULL
+      AND TRIM(normalizado."Nomenclatura SoftCase") <> ''
+    GROUP BY
+        normalizado.adquirente,
+        normalizado."Nomenclatura SoftCase",
+        normalizado.bandeira,
+        normalizado.taxa_adquirente,
+        normalizado.forma_pagto,
+        normalizado.data_processamento,
+        dinheiro."Dias Comp. Dinheiro",
+        forma.forma_pagamento,
+        forma_dinheiro.forma_pagamento
+    HAVING SUM(normalizado.valor_lancamento) IS NOT NULL
+       AND ROUND(SUM(normalizado.valor_lancamento), 2) <> 0
 )
 SELECT
-    normalizado.adquirente,
-    normalizado."Nomenclatura SoftCase" AS nomenclatura,
-    normalizado.bandeira,
-    CASE
-        WHEN UPPER(normalizado.forma_pagto) = 'DINHEIRO' THEN dinheiro."Dias Comp. Dinheiro"
-        ELSE normalizado.Dia_Comp
-    END AS Dia_Comp,
-    CASE
-        WHEN normalizado.adquirente IN ('Greenpass', 'SemParar')
-            THEN ROUND(SUM(normalizado.valor_lancamento) * CAST(REPLACE(normalizado.taxa_adquirente, ',', '.') AS REAL) / 100, 2)
-        ELSE ROUND(SUM(normalizado.valor_taxa), 2)
-    END AS valor_taxa,
-    normalizado.taxa_adquirente,
-    normalizado.forma_pagto,
-    CASE
-        WHEN UPPER(TRIM(normalizado.forma_pagto)) = 'TAG'
-            THEN normalizado.adquirente
-        WHEN UPPER(TRIM(normalizado.forma_pagto)) = 'DINHEIRO'
-         AND (normalizado.bandeira IS NULL OR TRIM(normalizado.bandeira) = '')
-            THEN COALESCE(forma.forma_pagamento, forma_dinheiro.forma_pagamento)
-        ELSE forma.forma_pagamento
-    END AS forma_pagamento,
-    ROUND(SUM(normalizado.valor_lancamento), 2) AS total,
-    normalizado.data_processamento,
-    normalizado.data_processamento_iso || ' - ' ||
-    CASE CAST(strftime('%w', normalizado.data_processamento_iso) AS INTEGER)
-        WHEN 0 THEN 'DOMINGO'
-        WHEN 1 THEN 'SEGUNDA'
-        WHEN 2 THEN 'TERÇA'
-        WHEN 3 THEN 'QUARTA'
-        WHEN 4 THEN 'QUINTA'
-        WHEN 5 THEN 'SEXTA'
-        WHEN 6 THEN 'SABADO'
-    END AS data_ref
-FROM normalizado
-LEFT JOIN tbl_Dinheiro AS dinheiro
-    ON UPPER(dinheiro."Dia da Semana") = CASE CAST(strftime('%w', normalizado.data_processamento_iso) AS INTEGER)
-        WHEN 0 THEN 'DOMINGO'
-        WHEN 1 THEN 'SEGUNDA'
-        WHEN 2 THEN 'TERÇA'
-        WHEN 3 THEN 'QUARTA'
-        WHEN 4 THEN 'QUINTA'
-        WHEN 5 THEN 'SEXTA'
-        WHEN 6 THEN 'SABADO'
-    END
-LEFT JOIN forma
-    ON forma.origem   = UPPER(normalizado.origem_extraida)
-   AND forma.bandeira = UPPER(COALESCE(NULLIF(TRIM(normalizado.bandeira), ''),
-                                       TRIM(normalizado.forma_pagto)))
-   AND forma.tipo     = UPPER(TRIM(normalizado.forma_pagto))
-LEFT JOIN forma_dinheiro
-    ON forma_dinheiro.origem = UPPER(normalizado.origem_extraida)
-WHERE normalizado.adquirente = :adquirente
-  AND normalizado.forma_pagto = :forma_pagto
-  AND normalizado."Nomenclatura SoftCase" IS NOT NULL
-  AND TRIM(normalizado."Nomenclatura SoftCase") <> ''
+    adquirente,
+    nomenclatura,
+    bandeira,
+    MAX(Dia_Comp)               AS Dia_Comp,
+    ROUND(SUM(valor_taxa), 2)   AS valor_taxa,
+    taxa_adquirente,
+    forma_pagto,
+    forma_pagamento,
+    ROUND(SUM(total), 2)        AS total,
+    MAX(data_processamento)     AS data_processamento,
+    MIN(data_ref)               AS data_ref
+FROM base
 GROUP BY
-    normalizado.adquirente,
-    normalizado."Nomenclatura SoftCase",
-    normalizado.bandeira,
-    normalizado.taxa_adquirente,
-    normalizado.forma_pagto,
-    normalizado.data_processamento,
-    dinheiro."Dias Comp. Dinheiro",
-    forma.forma_pagamento,
-    forma_dinheiro.forma_pagamento
-HAVING SUM(normalizado.valor_lancamento) IS NOT NULL
-   AND ROUND(SUM(normalizado.valor_lancamento), 2) <> 0
-ORDER BY normalizado."Nomenclatura SoftCase", normalizado.bandeira;
+    adquirente,
+    nomenclatura,
+    bandeira,
+    taxa_adquirente,
+    forma_pagto,
+    forma_pagamento,
+    -- bandeira vazia/nula: ignora a data e consolida; com bandeira: mantém uma linha por data
+    CASE
+        WHEN bandeira IS NULL OR TRIM(bandeira) = '' THEN ''
+        ELSE data_processamento
+    END
+ORDER BY nomenclatura, bandeira;
 
 """
 

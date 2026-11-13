@@ -102,39 +102,38 @@ WITH base AS (
         AND UPPER(tcielo.Bandeira) = UPPER(aux.bandeira)
     WHERE NOT (aux.adquirente = 'Veloe' AND aux.forma_pagto = 'DEBITO')
 ),
-pix_pairs AS (
-    SELECT empresa, SIGLA, data_processamento
+pix_combined AS (
+    SELECT
+        MAX(nomenclatura_softcase) AS nomenclatura_softcase,
+        adquirente,
+        empresa,
+        SIGLA,
+        data_processamento,
+        'PIX' AS forma_pagto,
+        MAX(Dia_Comp) AS Dia_Comp,
+        MAX(bandeira) AS bandeira,
+        -- soma os CRED e soma as DEVOLUCOES separadamente; depois faz a diferença
+        SUM(CASE WHEN forma_pagto_raw = 'CRED PIX QR CODE DINAMIC'
+                 THEN valor_lancamento ELSE 0 END)
+        - ABS(SUM(CASE WHEN forma_pagto_raw IN ('DEVOLUCAO PIX', 'DEVOLUCOES PIX')
+                       THEN valor_lancamento ELSE 0 END)) AS valor_lancamento,
+        SUM(CASE WHEN forma_pagto_raw = 'CRED PIX QR CODE DINAMIC'
+                 THEN valor_taxa ELSE 0 END) AS valor_taxa,
+        MAX(taxa_adquirente) AS taxa_adquirente,
+        MAX(data_atualizacao) AS data_atualizacao,
+        MAX(ID_UNICO) AS ID_UNICO,
+        MAX(razao_social) AS razao_social,
+        MAX(CNPJ) AS CNPJ
     FROM base
     WHERE adquirente = 'Bradesco'
-      AND forma_pagto_raw IN ('CRED PIX QR CODE DINAMIC', 'DEVOLUCOES PIX')
-    GROUP BY empresa, SIGLA, data_processamento
-    HAVING COUNT(DISTINCT forma_pagto_raw) = 2
+      AND forma_pagto_raw IN ('CRED PIX QR CODE DINAMIC', 'DEVOLUCAO PIX', 'DEVOLUCOES PIX')
+    GROUP BY adquirente, empresa, SIGLA, data_processamento
+    HAVING SUM(forma_pagto_raw = 'CRED PIX QR CODE DINAMIC') > 0
+       AND SUM(forma_pagto_raw IN ('DEVOLUCAO PIX', 'DEVOLUCOES PIX')) > 0
 ),
-pix_combined AS (
-    SELECT 
-        cred.nomenclatura_softcase,
-        cred.adquirente,
-        cred.empresa,
-        cred.SIGLA,
-        cred.data_processamento,
-        'PIX' AS forma_pagto,
-        cred.Dia_Comp,
-        cred.bandeira,
-        (cred.valor_lancamento + dev.valor_lancamento) AS valor_lancamento,
-        cred.valor_taxa,
-        cred.taxa_adquirente,
-        cred.data_atualizacao,
-        cred.ID_UNICO,
-        cred.razao_social,
-        cred.CNPJ
-    FROM base cred
-    JOIN base dev
-        ON cred.empresa = dev.empresa
-       AND cred.SIGLA = dev.SIGLA
-       AND cred.data_processamento = dev.data_processamento
-       AND cred.forma_pagto_raw = 'CRED PIX QR CODE DINAMIC'
-       AND dev.forma_pagto_raw = 'DEVOLUCOES PIX'
-    WHERE (cred.empresa, cred.SIGLA, cred.data_processamento) IN (SELECT empresa, SIGLA, data_processamento FROM pix_pairs)
+pix_pairs AS (
+    SELECT empresa, SIGLA, data_processamento
+    FROM pix_combined
 )
 SELECT 
     nomenclatura_softcase, adquirente, empresa, SIGLA, data_processamento,
@@ -144,7 +143,7 @@ SELECT
 FROM base
 WHERE NOT (
     adquirente = 'Bradesco'
-    AND forma_pagto_raw IN ('CRED PIX QR CODE DINAMIC', 'DEVOLUCOES PIX')
+    AND forma_pagto_raw IN ('CRED PIX QR CODE DINAMIC', 'DEVOLUCAO PIX', 'DEVOLUCOES PIX')
     AND (empresa, SIGLA, data_processamento) IN (SELECT empresa, SIGLA, data_processamento FROM pix_pairs)
 )
 UNION ALL

@@ -39,10 +39,15 @@ import warnings
 from datetime import date
 from pathlib import Path
 from typing import Optional
-
+import unicodedata
 import pandas as pd
 
 logger = logging.getLogger(__name__)
+
+COLUNA_STATUS_VENDA = "Status da venda"
+STATUS_VENDA_EXCLUIDOS_CIELO = frozenset(
+    {"rejeitada", "nao aprovada", "desfeita"}
+)
 
 # ---------------------------------------------------------------------
 # Configuração
@@ -397,6 +402,131 @@ class LeitorRelatoriosAdquirentes:
 
         raise ValueError(f"Extensão não suportada: {extensao}")
 
+    
+    #TODO RETIRAR COMENTARIOS
+    # def _ler_csv(self, caminho_arquivo: Path, configuracao: dict) -> pd.DataFrame:
+    #     """Lê um .csv testando codificação e separador até achar o certo.
+
+    #     Em vez de deixar o separador ser "adivinhado" (o que falha em
+    #     relatórios com texto de preâmbulo contendo vírgulas, datas
+    #     etc.), cada combinação de codificação/separador é validada
+    #     contra o cabeçalho esperado do adquirente
+    #     (``colunas_identificacao_cabecalho``) antes de ser aceita. A
+    #     leitura usa o módulo ``csv`` da biblioteca padrão, que não
+    #     exige que todas as linhas tenham a mesma quantidade de
+    #     campos — diferente do parser do pandas.
+
+    #     Args:
+    #         caminho_arquivo: caminho do arquivo .csv.
+    #         configuracao: entrada correspondente em
+    #             MAPEAMENTO_ADQUIRENTES.
+
+    #     Returns:
+    #         DataFrame bruto (sem cabeçalho definido, tudo como texto),
+    #         com todas as linhas preenchidas até a maior quantidade de
+    #         campos encontrada no arquivo.
+
+    #     Raises:
+    #         ValueError: se nenhuma combinação de codificação e
+    #             separador testada encontrar o cabeçalho esperado.
+    #     """
+    #     coluna_1_esperada, coluna_2_esperada = configuracao[
+    #         "colunas_identificacao_cabecalho"
+    #     ]
+    #     coluna_1_esperada = coluna_1_esperada.strip()
+    #     coluna_2_esperada = coluna_2_esperada.strip()
+
+    #     ultimo_erro: Optional[UnicodeDecodeError] = None
+    #     for codificacao in CODIFICACOES_CSV:
+    #         try:
+    #             texto = caminho_arquivo.read_text(encoding=codificacao)
+    #         except UnicodeDecodeError as erro:
+    #             ultimo_erro = erro
+    #             continue
+
+    #         for separador in SEPARADORES_CSV:
+    #             linhas = list(csv.reader(io.StringIO(texto), delimiter=separador))
+    #             limite = min(LIMITE_LINHAS_BUSCA_CABECALHO, len(linhas))
+    #             cabecalho_bate = any(
+    #                 self._normalizar_celula_cabecalho(
+    #                     linhas[indice][0] if len(linhas[indice]) > 0 else None
+    #                 )
+    #                 == coluna_1_esperada
+    #                 and self._normalizar_celula_cabecalho(
+    #                     linhas[indice][1] if len(linhas[indice]) > 1 else None
+    #                 )
+    #                 == coluna_2_esperada
+    #                 for indice in range(limite)
+    #             )
+    #             if cabecalho_bate:
+    #                 return self._construir_dataframe_bruto(linhas)
+
+    #     raise ValueError(
+    #         f"Não foi possível ler {caminho_arquivo.name}: nenhuma "
+    #         "combinação de codificação/separador testada encontrou o "
+    #         f"cabeçalho esperado ('{coluna_1_esperada}', "
+    #         f"'{coluna_2_esperada}')."
+    #     ) from ultimo_erro
+
+    
+    
+    
+    @staticmethod
+    def _normalizar_texto(valor: Optional[str]) -> str:
+        """Remove acentos, espaços nas pontas e diferenças de caixa."""
+        texto = unicodedata.normalize("NFKD", valor or "")
+        texto = "".join(c for c in texto if not unicodedata.combining(c))
+        return texto.strip().casefold()
+
+    def _filtrar_status_venda_cielo(
+        self, linhas: list[list[str]], indice_cabecalho: int
+    ) -> list[list[str]]:
+        """Remove vendas Rejeitada/Não aprovada/Desfeita (somente Cielo).
+
+        Preserva o preâmbulo e o cabeçalho; filtra apenas as linhas
+        posteriores ao cabeçalho. Se a coluna "Status da venda" não
+        existir no cabeçalho, registra um warning e devolve as linhas
+        sem filtrar.
+
+        Args:
+            linhas: todas as linhas do CSV já separadas em campos.
+            indice_cabecalho: posição do cabeçalho real em ``linhas``.
+
+        Returns:
+            Lista de linhas sem as vendas excluídas.
+        """
+        alvo = self._normalizar_texto(COLUNA_STATUS_VENDA)
+        indice_status = next(
+            (
+                i
+                for i, celula in enumerate(linhas[indice_cabecalho])
+                if self._normalizar_texto(celula) == alvo
+            ),
+            None,
+        )
+        if indice_status is None:
+            logger.warning(
+                "Coluna '%s' não encontrada no cabeçalho do arquivo "
+                "Cielo; leitura seguirá sem filtrar status.",
+                COLUNA_STATUS_VENDA,
+            )
+            return linhas
+
+        mantidas = linhas[: indice_cabecalho + 1]
+        removidas = 0
+        for linha in linhas[indice_cabecalho + 1 :]:
+            status = linha[indice_status] if len(linha) > indice_status else ""
+            if self._normalizar_texto(status) in STATUS_VENDA_EXCLUIDOS_CIELO:
+                removidas += 1
+            else:
+                mantidas.append(linha)
+
+        logger.info(
+            "Filtro Cielo: %d linha(s) removida(s) por Status da venda.",
+            removidas,
+        )
+        return mantidas
+
     def _ler_csv(self, caminho_arquivo: Path, configuracao: dict) -> pd.DataFrame:
         """Lê um .csv testando codificação e separador até achar o certo.
 
@@ -408,6 +538,12 @@ class LeitorRelatoriosAdquirentes:
         leitura usa o módulo ``csv`` da biblioteca padrão, que não
         exige que todas as linhas tenham a mesma quantidade de
         campos — diferente do parser do pandas.
+
+        Quando o nome do arquivo contém "cielo" (em qualquer caixa),
+        as linhas com "Status da venda" igual a "Rejeitada", "Não
+        aprovada" ou "Desfeita" são removidas durante a leitura. Se a
+        coluna não existir, é registrado um warning e o arquivo é lido
+        sem esse filtro.
 
         Args:
             caminho_arquivo: caminho do arquivo .csv.
@@ -429,6 +565,8 @@ class LeitorRelatoriosAdquirentes:
         coluna_1_esperada = coluna_1_esperada.strip()
         coluna_2_esperada = coluna_2_esperada.strip()
 
+        is_cielo = "cielo" in caminho_arquivo.name.casefold()
+
         ultimo_erro: Optional[UnicodeDecodeError] = None
         for codificacao in CODIFICACOES_CSV:
             try:
@@ -440,19 +578,29 @@ class LeitorRelatoriosAdquirentes:
             for separador in SEPARADORES_CSV:
                 linhas = list(csv.reader(io.StringIO(texto), delimiter=separador))
                 limite = min(LIMITE_LINHAS_BUSCA_CABECALHO, len(linhas))
-                cabecalho_bate = any(
-                    self._normalizar_celula_cabecalho(
-                        linhas[indice][0] if len(linhas[indice]) > 0 else None
-                    )
-                    == coluna_1_esperada
-                    and self._normalizar_celula_cabecalho(
-                        linhas[indice][1] if len(linhas[indice]) > 1 else None
-                    )
-                    == coluna_2_esperada
-                    for indice in range(limite)
+                indice_cabecalho = next(
+                    (
+                        indice
+                        for indice in range(limite)
+                        if self._normalizar_celula_cabecalho(
+                            linhas[indice][0] if len(linhas[indice]) > 0 else None
+                        )
+                        == coluna_1_esperada
+                        and self._normalizar_celula_cabecalho(
+                            linhas[indice][1] if len(linhas[indice]) > 1 else None
+                        )
+                        == coluna_2_esperada
+                    ),
+                    None,
                 )
-                if cabecalho_bate:
-                    return self._construir_dataframe_bruto(linhas)
+                if indice_cabecalho is None:
+                    continue
+
+                if is_cielo:
+                    linhas = self._filtrar_status_venda_cielo(
+                        linhas, indice_cabecalho
+                    )
+                return self._construir_dataframe_bruto(linhas)
 
         raise ValueError(
             f"Não foi possível ler {caminho_arquivo.name}: nenhuma "
@@ -460,6 +608,10 @@ class LeitorRelatoriosAdquirentes:
             f"cabeçalho esperado ('{coluna_1_esperada}', "
             f"'{coluna_2_esperada}')."
         ) from ultimo_erro
+
+
+
+
 
     @staticmethod
     def _construir_dataframe_bruto(linhas: list[list[str]]) -> pd.DataFrame:
