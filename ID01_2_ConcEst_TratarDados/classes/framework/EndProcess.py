@@ -13,6 +13,7 @@ from ID01_2_ConcEst_TratarDados.classes.relatorios.Relatorios import Relatorios
 from ID01_2_ConcEst_TratarDados.classes.email.send.SendEmail import SendEmail
 from ID01_2_ConcEst_TratarDados.classes.email.send.SendEmailOutlook import SendEmailOutlook
 from ID01_2_ConcEst_TratarDados.classes.relatorios.relatorio_dados_fila import RelatorioDadosFila
+from ID01_2_ConcEst_TratarDados.classes.email.send.SendEmailOutlookApi import SendEmailOutlookApi
 
 
 
@@ -72,16 +73,28 @@ class EndProcess:
         caminho_relatorio_sintetico = Relatorios.preencher_sintetico()
 
         # Gera relatório da fila a ser processada
-        RelatorioDadosFila().gerar()
+        caminho_relatorio_fila = RelatorioDadosFila().gerar()
 
         #Enviando email final com os relatórios analítico e sintético
         if(InitAllSettings.config["EmailFinal"].upper() == "SIM"):   
-            SendEmail.send_email_final(envio_para=InitAllSettings.config["EmailDestinatarios"], 
-                                       anexos=[caminho_relatorio_analitico, caminho_relatorio_sintetico], 
-                                       sucesso=True)
+            # SendEmail.send_email_final(envio_para=InitAllSettings.config["EmailDestinatarios"], 
+            #                            anexos=[caminho_relatorio_analitico, caminho_relatorio_sintetico], 
+            #                            sucesso=True)
             # SendEmailOutlook.send_email_final(envio_para=InitAllSettings.config["EmailDestinatarios"], 
             #                                   anexos=[caminho_relatorio_analitico, caminho_relatorio_sintetico], 
             #                                   sucesso=True)
+
+            #SendEmailOutlookApi.send_email(para=InitAllSettings.config["EmailDestinatarios"],assunto='Fila lançamento Softcase',corpo_email='Olá! Segue relatório da fila lançamento no Softcase.',anexos=[caminho_relatorio_fila])
+            SendEmailOutlookApi.send_email(
+                        para=InitAllSettings.config["EmailDestinatarios"],
+                        assunto='Fila lançamento Softcase',
+                        corpo_email=(
+                            "<p>Olá, tudo bem?</p>"
+                            "<p>Segue a fila que foi gerada para o lançamento no Softcase.</p>"
+                            "<p>Att,<br>Robô</p>"
+                        ),
+                        anexos=[caminho_relatorio_fila],
+                    )
 
             # Deleta arquivo excel sintetico e analitico caso exista
             if path.exists(caminho_relatorio_analitico):
