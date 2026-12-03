@@ -12,12 +12,15 @@ from ID01_2_ConcEst_TratarDados.classes.dados_execucao.DadosExecucao import Dado
 from ID01_2_ConcEst_TratarDados.classes.relatorios.Relatorios import Relatorios
 from ID01_2_ConcEst_TratarDados.classes.email.send.SendEmail import SendEmail
 from ID01_2_ConcEst_TratarDados.classes.email.send.SendEmailOutlook import SendEmailOutlook
+from ID01_2_ConcEst_TratarDados.classes.relatorios.relatorio_dados_fila import RelatorioDadosFila
+
 
 
 # Imports dos pacotes externos
 from datetime import datetime
 from os import path
 from os import remove
+
 
 class EndProcess:
     """
@@ -68,6 +71,8 @@ class EndProcess:
         caminho_relatorio_analitico = Relatorios.preencher_analitico()
         caminho_relatorio_sintetico = Relatorios.preencher_sintetico()
 
+        # Gera relatório da fila a ser processada
+        RelatorioDadosFila().gerar()
 
         #Enviando email final com os relatórios analítico e sintético
         if(InitAllSettings.config["EmailFinal"].upper() == "SIM"):   

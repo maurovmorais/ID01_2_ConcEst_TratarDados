@@ -12,6 +12,7 @@ from ID01_2_ConcEst_TratarDados.classes.sqlite.manipular_tabelas import atualiza
 from ID01_2_ConcEst_TratarDados.classes.sqlite.sqlite import GerenciadorSQLite
 from ID01_2_ConcEst_TratarDados.classes.excel.leitura_relat_adquirentes import (LeitorRelatoriosAdquirentes,)
 from ID01_2_ConcEst_TratarDados.classes.sqlite.gravador_tbl_aux_dados import (GravadorTblAuxDados,)
+
 from datetime import date, timedelta
 from contextlib import closing
 
@@ -75,7 +76,7 @@ class InitAllApplications:
         info_adicional = ['ConectCar','Cielo','Greenpass','SemParar','Veloe','Bradesco']
         QueueManager.insert_new_queue_item(referencia=data_processamento ,inf_adicional=info_adicional)
 
-
+        
     @classmethod
     def execute(cls, first_run=False):
         """
